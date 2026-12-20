@@ -228,8 +228,17 @@ def compute(hr, d, irx, dxy, now):
             "buy": round(diff / 100 / 365 * live * 10000),
             "sell": round(-(diff + logic.SELL_EXTRA) / 100 / 365 * live * 10000)}
 
+    # 1時間足の月ごとの本数と終値の合計（取ってきた値が手元と同じかを見比べるため）。gaps は DMM が開いている時刻の欠け
+    src = {}
+    for t, c in zip(h["t"], h["c"]):
+        m = src.setdefault(dt.datetime.fromtimestamp(t, JST).strftime("%Y-%m"), [0, 0.0])
+        m[0] += 1; m[1] += c
+    tset = set(h["t"])
+    gaps = sum(1 for x in range(h["t"][0], h["t"][-1], 3600) if x not in tset and logic.dmm_open(x) and logic.dmm_open(x + 3600))
+
     sa = st[sig["t"]] if sig else None
     return {
+        "src": {"bars": len(h["t"]), "gaps": gaps, "month": {k: [v[0], round(v[1], 2)] for k, v in sorted(src.items())}},
         "t": tlast, "price": rp(cur["c"]), "live": {"p": rp(live), "t": hr["t"][-1]},
         "rsi": round(cur["rsi"], 1), "rsiPrev": round(st[prev_t]["rsi"], 1),
         "atr": rp(cur["atr"]), "atrPips": round(cur["atr"] / PIP, 1),
