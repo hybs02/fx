@@ -2,4 +2,5 @@ research/cache/
 __pycache__/
 *.pyc
 data.json
+bars.json
 tools/kick.log

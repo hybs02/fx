@@ -390,6 +390,12 @@ function render(){
   if(view === "set") return renderSettings();
   renderHome();
 }
+// Yahoo の1時間足に長い欠けがあると、RSI とサインの時刻がずれる（前の回までの足で埋めても埋まらなかった時）
+function holeNote(){
+  const q = DATA.src;
+  if(!q || !(q.hole >= 3)) return "";
+  return `<div class="banner">値の取り込みに欠け：直近60日の1時間足に、最長${q.hole}時間の抜けがあります（Yahoo から一部の値が届いていない）。RSI とサインの時刻が少しずれることがあります。次の計算で埋まることが多いので、しばらくして ↻ で更新してください。</div>`;
+}
 function staleNote(){
   // GitHub の定時実行は混むと数時間おきになる。締め切り（8時間）を過ぎるほど古いと、サインを見逃しているかもしれない
   const age = nowS() - DATA.updatedTs, r = DATA.rule;
@@ -445,7 +451,7 @@ function fundNote(){
 function renderHome(){
   const {d, html: dec} = decisionCard(), S = DATA.sig;
   const al = alertNow();
-  let html = staleNote() + dec + fundNote();
+  let html = staleNote() + holeNote() + dec + fundNote();
   if(al) html += `<div class="warn">⚠ ${esc(al.note)}</div>`;
   if(d.kind === "GO" || d.kind === "LATER") html += orderCard(S.dir, true);
   html += positionsHtml() + triggerCard() + eventStrip() + guardCard() + swapCard();
