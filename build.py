@@ -30,8 +30,8 @@ def get(url):
     return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60))
 
 
-def yahoo(sym, interval, extra):
-    d = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval={interval}&{extra}")
+def yahoo(sym, interval, extra, host="query1"):
+    d = get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{sym}?interval={interval}&{extra}")
     r = d["chart"]["result"][0]
     q = r["indicators"]["quote"][0]
     out = {"t": [], "o": [], "h": [], "l": [], "c": []}
@@ -40,6 +40,29 @@ def yahoo(sym, interval, extra):
         if None in (o, h, l, c) or l <= 0 or h < l:
             continue
         out["t"].append(t); out["o"].append(o); out["h"].append(h); out["l"].append(l); out["c"].append(c)
+    return out
+
+
+def yahoo_merged(sym, interval, extra, n=3):
+    """Yahoo の1時間足は、取るたびに違う足が十数本欠けることがある（GitHub Actions から取ると起きる。欠けると RSI の山が
+    ずれて、無いサインが出たり、あるサインが消えたりする）。2つの窓口から n 回取り、時刻ごとにまとめる。
+    同じ時刻の足が何回かに入っていれば、後で取った値を使う。何本埋めたかを fill に返す"""
+    got, err = [], None
+    for k in range(n):
+        try:
+            got.append(yahoo(sym, interval, extra, "query1" if k % 2 == 0 else "query2"))
+        except Exception as e:
+            err = e
+    if not got:
+        raise err
+    m = {}
+    for g in reversed(got):
+        for i, t in enumerate(g["t"]):
+            m.setdefault(t, (g["o"][i], g["h"][i], g["l"][i], g["c"][i]))
+    ts = sorted(m)
+    out = {"t": ts, "o": [m[t][0] for t in ts], "h": [m[t][1] for t in ts], "l": [m[t][2] for t in ts], "c": [m[t][3] for t in ts]}
+    out["fill"] = len(ts) - len(got[-1]["t"])
+    out["tries"] = len(got)
     return out
 
 
@@ -63,10 +86,10 @@ def load(use_cache):
     now = int(time.time())
     span = f"period1=1072915200&period2={now}"
     tc = lambda x: {"t": x["t"], "c": x["c"]}
-    h = retry(lambda: yahoo("JPY=X", "60m", "range=730d"))
+    h = retry(lambda: yahoo_merged("JPY=X", "60m", "range=730d"))
     d = retry(lambda: yahoo("JPY=X", "1d", span))
     irx = retry(lambda: yahoo("%5EIRX", "1d", span))
-    dxy = {"h": tc(retry(lambda: yahoo("DX-Y.NYB", "60m", "range=730d"))), "d": tc(retry(lambda: yahoo("DX-Y.NYB", "1d", span)))}
+    dxy = {"h": tc(retry(lambda: yahoo_merged("DX-Y.NYB", "60m", "range=730d"))), "d": tc(retry(lambda: yahoo("DX-Y.NYB", "1d", span)))}
     return h, d, tc(irx), dxy
 
 
@@ -238,7 +261,7 @@ def compute(hr, d, irx, dxy, now):
 
     sa = st[sig["t"]] if sig else None
     return {
-        "src": {"bars": len(h["t"]), "gaps": gaps, "month": {k: [v[0], round(v[1], 2)] for k, v in sorted(src.items())}},
+        "src": {"bars": len(h["t"]), "gaps": gaps, "fill": hr.get("fill"), "tries": hr.get("tries"), "month": {k: [v[0], round(v[1], 2)] for k, v in sorted(src.items())}},
         "t": tlast, "price": rp(cur["c"]), "live": {"p": rp(live), "t": hr["t"][-1]},
         "rsi": round(cur["rsi"], 1), "rsiPrev": round(st[prev_t]["rsi"], 1),
         "atr": rp(cur["atr"]), "atrPips": round(cur["atr"] / PIP, 1),
