@@ -363,6 +363,11 @@ function decide(){
     else if(tr.near && tr.rise >= tr.lim) add("ok", `3年来の高値（${fx(tr.high)}）の近く：上げの途中だが、介入で崩れやすい所なので売りは入る`);
     else add("ok", `上げの勢い：約3か月で${sgn(tr.rise.toFixed(2))}円（${tr.lim.toFixed(2)}円未満なので売りは入る）`);
   }
+  const ra = S.rate;
+  if(dir === -1 && ra && ra.chg != null){
+    if(S.rateOk === false) add("ng", `金利差が広がっている途中：約3か月で日米の金利差が${sgn(ra.chg.toFixed(2))}%（+${ra.lim}%を超えた）。ドルを持つ得が増えている時の売りは負けやすいので入らない`);
+    else add("ok", `金利差の流れ：約3か月で${sgn(ra.chg.toFixed(2))}%（+${ra.lim}%以下なので売りは入る）`);
+  }
   if(vetoes(alertNow(), dir)) add("ng", `介入警戒：介入が入りやすい水準。いまの『${dn}』は入らない`);
   if(mine) add("ng", "保有中：もう持っている（持つのは1つだけ）");
   const lp = lotPlan(S.atrPips * r.slAtr);
@@ -695,17 +700,19 @@ function triggerCard(){
 // いまの円だけの動き。サインが出た時に入れるかの目安（サインが出る時までに変わることはある）
 // いまサインが出たら入れるか（向きごとに、止める理由の一覧。空なら入る）。サインが出る時までに変わることはある
 function blockers(dir, price){
-  const y = DATA.yen, T = DATA.trend, out = [];
+  const y = DATA.yen, T = DATA.trend, R = DATA.rate, out = [];
   if(y && y.move != null && y.move * dir > 0) out.push("ドル全体の動き");
   if(dir === -1 && T && T.ok === false) out.push("強い上げの途中");
+  if(dir === -1 && R && R.ok === false) out.push("金利差が広がっている途中");
   if(vetoes(alertNow(price), dir)) out.push("介入警戒");
   return out;
 }
 function yenLine(){
-  const y = DATA.yen, r = DATA.rule, T = DATA.trend; if(!y || y.move == null) return "";
+  const y = DATA.yen, r = DATA.rule, T = DATA.trend, R = DATA.rate; if(!y || y.move == null) return "";
   const res = (d, p) => { const b = blockers(d, p); return b.length ? `見送り（${b.join("・")}）` : "入る"; };
   return `<div class="kv"><span>円だけの動き（${r.yenN}日）</span><b>${sgn(y.move)}%（ドル円 ${sgn(y.uj)}%・ドル指数 ${sgn(y.dxy)}%）</b></div>
     ${T && T.rise != null ? `<div class="kv"><span>約3か月の上げ</span><b>${sgn(T.rise.toFixed(2))}円（売りを止める幅 ${T.lim.toFixed(2)}円${T.near ? "・3年来の高値の近く" : ""}）</b></div>` : ""}
+    ${R && R.chg != null ? `<div class="kv"><span>約3か月の金利差の動き</span><b>${sgn(R.chg.toFixed(2))}%（売りを止める幅 +${R.lim}%・いまの金利差 ${R.now.toFixed(2)}%）</b></div>` : ""}
     <div class="note" style="margin-top:4px;">いまサインが出たら：買いは<b>${res(1, DATA.trig.buy)}</b>・売りは<b>${res(-1, DATA.trig.sell)}</b>。</div>`;
 }
 function activeCard(){
@@ -824,6 +831,8 @@ function renderStats(){
         ただし3年来の高値から${r.highNear}%以内では入る。円安が行きすぎた所は介入で崩れやすく、2024年以降はここで売りが勝っていた。
         日数20〜120日・幅2〜6倍のどれでも2004〜2018年の成績が上がり、一点だけ良い設定ではない<br>
       ・買いには同じ絞りを入れない（入れると22年の合計が減った）<br>
+      ・<b>金利差が広がっている途中の売りは入らない</b>：約3か月（${r.rateN}本）で日米の金利差（米短期金利−日銀）が${r.rateUp}%（利上げ1回分）より広がっている時の売りは、22年で12回・合計−6.4%だった
+        （ドルを持つ得が増え続ける間は戻りにくい。2022年4〜10月の利上げ局面の売り4回（すべて負け）はここで外れる）。日数40〜70本・幅0.15〜0.4%のどれでも成績がほぼ同じ。買いの側（金利差が縮む途中の買い）は外しても良くならなかった<br>
       ・200日線の向きで絞る・高値安値ブレイク（順張り）・値が戻り始めてから入る・値動きの荒さで絞るは、ドル円でも良くならなかった<br>
       ・スワップ（日米の金利差）は1週間では1回あたり ±0.04% ほどで、判定は変わらない</div></details>`;
   const hc = $("#histClear");
@@ -919,6 +928,7 @@ function renderSettings(){
       <dt>pips（ピップス）</dt><dd>値動きの単位。ドル円は0.01円（1銭）＝1pip。</dd>
       <dt>スプレッド</dt><dd>買値と売値の差（取引のコスト）。DMMのドル円は朝9時〜翌5時が${r.spread}銭固定で、早朝は広がる。成績はこれを差し引いてあります。</dd>
       <dt>円だけの動き</dt><dd>この${r.yenN}日でドル円が動いた％から、ドル指数（ドルの強さの平均）が動いた％を引いたもの。買いは円高で下げた時（0以下）、売りは円安で上げた時（0以上）だけ入る。ドル全体が動いた時の行きすぎは戻りにくいため。</dd>
+      <dt>金利差が広がっている途中の売り</dt><dd>約3か月で日米の金利差が${r.rateUp}%（利上げ1回分）より広がっている時の売りサインは入らない。米国の利上げや日銀の利下げで広がる。</dd>
       <dt>強い上げの途中の売り</dt><dd>約3か月で1日の値幅の${r.trendK}倍以上上げている時の売りサインは入らない。ただし3年来の高値から${r.highNear}%以内（介入で崩れやすい所）では入る。</dd>
       <dt>勝率・平均損益・PF</dt><dd>PF＝勝った合計÷負けた合計。1より大きければ続けるほど有利。</dd>
       <dt>ポジション照会・約定レート</dt><dd>いま持っている取引の一覧と、実際に売買できた値段。</dd>

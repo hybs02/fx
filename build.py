@@ -135,12 +135,21 @@ def compute(hr, d, irx, dxy, now):
         high = max([c] + b["C"][max(0, j - logic.HIGH_N + 1):j + 1])
         return {"rise": None if c0 is None else round(c - c0, 2), "lim": round(logic.TREND_K * a, 2), "high": rp(high),
                 "near": c >= high * (1 - logic.HIGH_NEAR / 100), "ok": logic.trend_ok(-1, c, c0, a, high)}
+
+    # 金利差が広がっている途中の売りは入らない（RATE_N 本前と比べる）
+    def rate_at(t):
+        s, k = ph[st[t]["hh"]], st[t]["k"]
+        chg = logic.rate_change(irx, t, s["t"][k - logic.RATE_N] if k >= logic.RATE_N else None)
+        return {"chg": None if chg is None else round(chg, 2), "lim": logic.RATE_UP,
+                "now": round(logic.rate_diff(irx, t - 86400), 2), "ok": logic.rate_ok(-1, chg)}
     for e in ev:
         e["yen"] = yen_at(e["t"])
         e["trend"] = trend_at(e["t"])
         e["yenOk"] = logic.yen_ok(e["dir"], e["yen"]["move"])
         e["trendOk"] = e["dir"] == 1 or e["trend"]["ok"]
-        e["ok"] = e["yenOk"] and e["trendOk"]
+        e["rate"] = rate_at(e["t"])
+        e["rateOk"] = e["dir"] == 1 or e["rate"]["ok"]
+        e["ok"] = e["yenOk"] and e["trendOk"] and e["rateOk"]
     evok = [e for e in ev if e["ok"]]
 
     def roll_at(delay):
@@ -186,13 +195,15 @@ def compute(hr, d, irx, dxy, now):
     prev_t = max(x for x in st if x < tlast)
     live = hr["c"][-1] if hr["t"] else cur["c"]
 
-    # 22年の検証（朝9時締めの日足）。アプリと同じ2つの絞り込みを入れる
+    # 22年の検証（朝9時締めの日足）。アプリと同じ3つの絞り込みを入れる
     dsig, _ = logic.signals(b["C"])
     n, tn = logic.YEN_N, logic.TREND_N
 
     def daily_ok(i, x):
         C = b["C"]
         if i >= n and not logic.yen_ok(x, logic.yen_move(C[i], C[i - n], logic.asof(dxy["d"], bts(i)), logic.asof(dxy["d"], bts(i - n)))):
+            return False
+        if not logic.rate_ok(x, logic.rate_change(irx, bts(i), bts(i - logic.RATE_N) if i >= logic.RATE_N else None)):
             return False
         return logic.trend_ok(x, C[i], C[i - tn] if i >= tn else None, logic.atr_at(b["H"], b["L"], C, i),
                               max(C[max(0, i - logic.HIGH_N + 1):i + 1]))
@@ -225,9 +236,11 @@ def compute(hr, d, irx, dxy, now):
         "sig": {"dir": sig["dir"], "t": sig["t"], "from": round(sig["from"], 1), "to": round(sig["to"], 1),
                 "price": rp(sa["c"]), "atr": rp(sa["atr"]), "atrPips": round(sa["atr"] / PIP, 1),
                 "exit": logic.exit_time(sig["t"]), "yenOk": sig["yenOk"], "trendOk": sig["trendOk"], "trend": sig["trend"],
+                "rateOk": sig["rateOk"], "rate": sig["rate"],
                 "yen": {k: None if v is None else round(v, 2) for k, v in sig["yen"].items()}} if sig else None,
         "yen": {k: None if v is None else round(v, 2) for k, v in yen_at(tlast).items()},
         "trend": trend_at(tlast),
+        "rate": rate_at(tlast),
         "trig": {"buy": rp(tb), "sell": rp(ts)},
         "active": active,
         "swap": swap,
@@ -273,7 +286,8 @@ def main():
            "pair": "USDJPY",
            "rule": {"rsiN": logic.RSI_N, "buyAt": logic.BUY_AT, "sellAt": logic.SELL_AT, "slAtr": logic.SL_ATR,
                     "hold": logic.HOLD, "best": logic.ENTRY_BEST_H, "limit": logic.ENTRY_LIMIT_H, "spread": SPREAD,
-                    "yenN": logic.YEN_N, "trendN": logic.TREND_N, "trendK": logic.TREND_K, "highNear": logic.HIGH_NEAR},
+                    "yenN": logic.YEN_N, "trendN": logic.TREND_N, "trendK": logic.TREND_K, "highNear": logic.HIGH_NEAR,
+                    "rateN": logic.RATE_N, "rateUp": logic.RATE_UP},
            **body}
     io.open(os.path.join(HERE, "data.json"), "w", encoding="utf-8").write(
         json.dumps(out, ensure_ascii=False, separators=(",", ":")))

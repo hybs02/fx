@@ -8,7 +8,8 @@ build.py（GitHub Actions が走らせる）と research/ の検証スクリプ�
   RSI(14) が 30 以下に「入った最初」→ 買い／70 以上に「入った最初」→ 売り。
   損切りは入った値から ATR(14)×4 の逆指値。利確は置かない。1週間後に手仕舞う。持つのは1つだけ。
   アプリは判定の時刻を固定しない：1時間ごとに『その時刻で締めた日足』で判定する（下の「時刻に縛られない版」）。
-  そのうえで2つの絞り込みで外す：ドル全体の動きで行きすぎた時（yen_ok）・強い上げの途中の売り（trend_ok）。
+  そのうえで3つの絞り込みで外す：ドル全体の動きで行きすぎた時（yen_ok）・強い上げの途中の売り（trend_ok）・
+  金利差が広がっている途中の売り（rate_ok）。
   22 年の数字は「毎朝 9 時締めの日足」で測ったもの（build.py の出力と README）。
 
 ■ 日足の作り方
@@ -380,6 +381,26 @@ def trend_ok(d, c, c_then, atr, high):
     if high and c >= high * (1 - HIGH_NEAR / 100):
         return True
     return c - c_then < TREND_K * atr
+
+
+# ---------------- 金利差が広がっている途中の売り ----------------
+# 約3か月（60本）で金利差（米短期金利 − 日銀）が 0.25%（利上げ1回分）より広がっている途中の売りは入らない
+# （金利差が広がる間はドルを持つ得が増え続け、戻りを待つ売りが負けやすい）。買いには使わない（買いは良くならなかった）。
+# しきい値は 40〜70本 × 0.15〜0.4% のどこでも22年の成績がほぼ同じ（research/study_usdjpy_next.py）。
+RATE_N = 60
+RATE_UP = 0.25
+
+
+def rate_change(irx, t, t_then):
+    """t_then から t までに金利差が何%広がったか。米金利はどちらも1日前までに引けた値を使う。材料が無ければ None"""
+    if t_then is None or not irx or not irx.get("t"):
+        return None
+    return rate_diff(irx, t - 86400) - rate_diff(irx, t_then - 86400)
+
+
+def rate_ok(d, chg):
+    """売り（d=-1）を入れてよいか。材料が無ければ止めない"""
+    return d == 1 or chg is None or chg <= RATE_UP
 
 
 def equity(trades):

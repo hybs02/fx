@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """新しいサインが出たら、登録したスマホに通知を送る（GitHub Actions が build.py のあとに実行）。
 
-  ・送るのは、入ってよいサインだけ（円だけの動き・強い上げの途中の売りで外れたもの・介入警戒で止まる買いは送らない）
+  ・送るのは、入ってよいサインだけ（円だけの動き・強い上げの途中の売り・金利差が広がっている途中の売りで外れたもの・介入警戒で止まる買いは送らない）
   ・同じサインは1回だけ。送ったサインの時刻を data.json の notified・sent に書き、次の回は前回の data.json から引き継ぐ
   ・送ったサインは、手仕舞いの時刻（サインの時刻に入った場合の1週間後）にもう一度知らせる（exitNotified。損切りに届いていれば送らない）
   ・鍵と宛先は GitHub の Secrets：VAPID_PRIVATE（通知の鍵）・PUSH_SUBS（アプリの設定タブで出る宛先。複数なら [ ] で並べる）
@@ -40,6 +40,8 @@ def message(d, fund):
         return None, "ドル全体の動きで外れたサイン"
     if s.get("trendOk") is False:
         return None, "強い上げの途中で外れた売り"
+    if s.get("rateOk") is False:
+        return None, "金利差が広がっている途中で外れた売り"
     al = ((fund or {}).get("pairAlerts") or {}).get("USDJPY")
     p = (d.get("live") or {}).get("p") or d.get("price")
     if al and p is not None:
