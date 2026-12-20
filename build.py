@@ -4,13 +4,14 @@
   1. ドル円の 1時間足（2年）と日足（2004年〜）、ドル指数 DXY の 1時間足と日足、
      米 13 週国債の利回り（スワップの計算用）を Yahoo から取る（キー不要）
   2. 1時間ごとに『その時刻で締めた日足』で RSI を計算し、しきい値を越えた最初の時刻をサインにする
-     （判定の時刻を固定しない。いつ開いても最新）。行きすぎが円だけの動きでなく、ドル全体の動きなら入らない
+     （判定の時刻を固定しない。いつ開いても最新）。行きすぎが円だけの動きでなく、ドル全体の動きなら入らない。
+     強い上げの途中の売りも入らない（3年来の高値の近くを除く）
   3. 損切り幅・次の1時間のサイン価格・スワップの目安・検証成績を data.json に書く
 
 使い方:  python build.py            （ネットから取る）
          python build.py --cache    （research/cache の保存データで作る・動作確認用）
 """
-import datetime as dt, io, json, os, sys, time, urllib.request
+import bisect, datetime as dt, io, json, os, sys, time, urllib.request
 import logic
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -121,9 +122,25 @@ def compute(hr, d, irx, dxy, now):
         uj, dx, dx0 = s["C"][k], logic.asof(dxh, t), logic.asof(dxh, s["t"][k - n])
         return {"move": logic.yen_move(uj, s["C"][k - n], dx, dx0), "uj": (uj / s["C"][k - n] - 1) * 100,
                 "dxy": (dx / dx0 - 1) * 100 if dx and dx0 else None}
+    # 強い上げの途中の売りは入らない（3年来の高値の近くを除く）。3年来の高値は朝9時締めの日足から取る
+    b = daily_bars(d, now)
+    bts = lambda i: dt.datetime.combine(b["date"][i], dt.time(), dt.timezone.utc).timestamp()
+    BT = [bts(i) for i in range(len(b["C"]))]
+
+    def trend_at(t):
+        s, k = ph[st[t]["hh"]], st[t]["k"]
+        c, a = s["C"][k], st[t]["atr"]
+        c0 = s["C"][k - logic.TREND_N] if k >= logic.TREND_N else None
+        j = bisect.bisect_right(BT, t) - 1
+        high = max([c] + b["C"][max(0, j - logic.HIGH_N + 1):j + 1])
+        return {"rise": None if c0 is None else round(c - c0, 2), "lim": round(logic.TREND_K * a, 2), "high": rp(high),
+                "near": c >= high * (1 - logic.HIGH_NEAR / 100), "ok": logic.trend_ok(-1, c, c0, a, high)}
     for e in ev:
         e["yen"] = yen_at(e["t"])
-        e["ok"] = logic.yen_ok(e["dir"], e["yen"]["move"])
+        e["trend"] = trend_at(e["t"])
+        e["yenOk"] = logic.yen_ok(e["dir"], e["yen"]["move"])
+        e["trendOk"] = e["dir"] == 1 or e["trend"]["ok"]
+        e["ok"] = e["yenOk"] and e["trendOk"]
     evok = [e for e in ev if e["ok"]]
 
     def roll_at(delay):
@@ -169,14 +186,17 @@ def compute(hr, d, irx, dxy, now):
     prev_t = max(x for x in st if x < tlast)
     live = hr["c"][-1] if hr["t"] else cur["c"]
 
-    # 22年の検証（朝9時締めの日足）
-    b = daily_bars(d, now)
+    # 22年の検証（朝9時締めの日足）。アプリと同じ2つの絞り込みを入れる
     dsig, _ = logic.signals(b["C"])
-    bts = lambda i: dt.datetime.combine(b["date"][i], dt.time(), dt.timezone.utc).timestamp()
-    n = logic.YEN_N
-    dsig = [x if not x or i < n or logic.yen_ok(x, logic.yen_move(b["C"][i], b["C"][i - n], logic.asof(dxy["d"], bts(i)),
-                                                                   logic.asof(dxy["d"], bts(i - n)))) else 0
-            for i, x in enumerate(dsig)]
+    n, tn = logic.YEN_N, logic.TREND_N
+
+    def daily_ok(i, x):
+        C = b["C"]
+        if i >= n and not logic.yen_ok(x, logic.yen_move(C[i], C[i - n], logic.asof(dxy["d"], bts(i)), logic.asof(dxy["d"], bts(i - n)))):
+            return False
+        return logic.trend_ok(x, C[i], C[i - tn] if i >= tn else None, logic.atr_at(b["H"], b["L"], C, i),
+                              max(C[max(0, i - logic.HIGH_N + 1):i + 1]))
+    dsig = [x if not x or daily_ok(i, x) else 0 for i, x in enumerate(dsig)]
     lt = logic.backtest(b, dsig, cost=COST)
     for x in lt:
         x["date"] = b["date"][x["i"]].isoformat()
@@ -204,9 +224,10 @@ def compute(hr, d, irx, dxy, now):
         "atr": rp(cur["atr"]), "atrPips": round(cur["atr"] / PIP, 1),
         "sig": {"dir": sig["dir"], "t": sig["t"], "from": round(sig["from"], 1), "to": round(sig["to"], 1),
                 "price": rp(sa["c"]), "atr": rp(sa["atr"]), "atrPips": round(sa["atr"] / PIP, 1),
-                "exit": logic.exit_time(sig["t"]), "yenOk": sig["ok"],
+                "exit": logic.exit_time(sig["t"]), "yenOk": sig["yenOk"], "trendOk": sig["trendOk"], "trend": sig["trend"],
                 "yen": {k: None if v is None else round(v, 2) for k, v in sig["yen"].items()}} if sig else None,
         "yen": {k: None if v is None else round(v, 2) for k, v in yen_at(tlast).items()},
+        "trend": trend_at(tlast),
         "trig": {"buy": rp(tb), "sell": rp(ts)},
         "active": active,
         "swap": swap,
@@ -252,7 +273,7 @@ def main():
            "pair": "USDJPY",
            "rule": {"rsiN": logic.RSI_N, "buyAt": logic.BUY_AT, "sellAt": logic.SELL_AT, "slAtr": logic.SL_ATR,
                     "hold": logic.HOLD, "best": logic.ENTRY_BEST_H, "limit": logic.ENTRY_LIMIT_H, "spread": SPREAD,
-                    "yenN": logic.YEN_N},
+                    "yenN": logic.YEN_N, "trendN": logic.TREND_N, "trendK": logic.TREND_K, "highNear": logic.HIGH_NEAR},
            **body}
     io.open(os.path.join(HERE, "data.json"), "w", encoding="utf-8").write(
         json.dumps(out, ensure_ascii=False, separators=(",", ":")))
