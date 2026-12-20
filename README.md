@@ -98,7 +98,7 @@ DMM FX で手で取引する前提で、入る時刻・損切りの値・数量�
 GitHub Actions（毎時 3・23・43 分に頼む／日〜金 UTC）
   └ build.py が Yahoo からドル円とドル指数の 1時間足（730 日）・日足（2004 年〜）と米 13 週国債の利回りを取る
       └ いまの値でサイン・損切り幅・次の1時間のサイン価格・スワップの目安・検証成績を計算して data.json を作る
-          └ data.json は「data」枝に毎回上書き（force push）
+          └ data.json と bars.json は「data」枝に毎回上書き（force push）
               └ 画面は raw.githubusercontent.com/hybs02/fx/data/data.json を読んで表示するだけ
       └ 新しいサインなら notify.py が登録したスマホに通知を送る（Web Push）
 ```
@@ -106,6 +106,7 @@ GitHub Actions（毎時 3・23・43 分に頼む／日〜金 UTC）
 - GitHub の定時実行は混んでいると遅れたり飛ばされたりし、実際に動くのは3〜7時間おきのことが多い。そのため PC のタスクスケジューラからも毎時5分に起動する（`tools/kick_update.pyw`）。PC が動いている間だけ効き、DMM が閉まっている土曜6時〜月曜6時は起動しない。結果は `tools/kick.log` に1行ずつ残る（gh=0 なら起動できた）。
 - 画面は最後の計算から3時間で注意、8時間で警告を出す。
 - 値が取れなかった時は build.py が止まり、data 枝の前回の結果がそのまま残る。
+- Yahoo の1時間足は、取る回によって違う足が欠ける（GitHub Actions から取ると、数時間〜2日半の穴が開く回がある。同じ回に何度取り直しても同じ穴になる）。穴があると RSI の山がずれ、無いサインが出たり、あるサインが消えたりする（2日半の穴で1時間ごとの判定の成績が PF1.35 から 0.79 に変わった）。そのため前の回までに取れた足を `bars.json` に残し、今回欠けた時刻をそこから埋める。data.json の `src` に足の本数・欠け・埋めた本数・直近60日で一番長い欠け（`hole`）を書き、`hole` が3時間以上なら画面に出す。
 - data.json を main に置かない（頻繁にコミットすると main の履歴が膨らみ続ける）。
 
 ## ファイル
@@ -117,6 +118,7 @@ GitHub Actions（毎時 3・23・43 分に頼む／日〜金 UTC）
 | `notify.py` | 新しいサインを通知する。GitHub Actions が build.py のあとに実行（Secrets の VAPID_PRIVATE・PUSH_SUBS が無ければ送らない） |
 | `logic.py` | 規則と計算の本体（build.py と research/ が共用） |
 | `data.json` | 自動で作られる結果（data 枝。main には載せない） |
+| `bars.json` | 前の回までに取れたドル円とドル指数の1時間足（data 枝。欠けを埋めるのに使う） |
 | `fundamentals.json` | 相場の状況・日米の重要発表の日程・介入警戒の水準（手で更新） |
 | `sw.js` / `manifest.webmanifest` / `*.png` | ホーム画面アプリ化・オフライン表示 |
 | `.github/workflows/update.yml` | 自動実行の設定 |

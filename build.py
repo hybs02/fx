@@ -5,7 +5,8 @@
      米 13 週国債の利回り（スワップの計算用）を Yahoo から取る（キー不要）
   2. 1時間ごとに『その時刻で締めた日足』で RSI を計算し、しきい値を越えた最初の時刻をサインにする
      （判定の時刻を固定しない。いつ開いても最新）。行きすぎが円だけの動きでなく、ドル全体の動きなら入らない。
-     強い上げの途中の売りも入らない（3年来の高値の近くを除く）
+     強い上げの途中の売りも入らない（3年来の高値の近くを除く）・金利差が広がっている途中の売りも入らない。
+     1時間足は前の回までに取れた足（bars.json）で欠けを埋める
   3. 損切り幅・次の1時間のサイン価格・スワップの目安・検証成績を data.json に書く
 
 使い方:  python build.py            （ネットから取る）
@@ -43,27 +44,33 @@ def yahoo(sym, interval, extra, host="query1"):
     return out
 
 
-def yahoo_merged(sym, interval, extra, n=3):
-    """Yahoo の1時間足は、取るたびに違う足が十数本欠けることがある（GitHub Actions から取ると起きる。欠けると RSI の山が
-    ずれて、無いサインが出たり、あるサインが消えたりする）。2つの窓口から n 回取り、時刻ごとにまとめる。
-    同じ時刻の足が何回かに入っていれば、後で取った値を使う。何本埋めたかを fill に返す"""
-    got, err = [], None
-    for k in range(n):
-        try:
-            got.append(yahoo(sym, interval, extra, "query1" if k % 2 == 0 else "query2"))
-        except Exception as e:
-            err = e
-    if not got:
-        raise err
-    m = {}
-    for g in reversed(got):
-        for i, t in enumerate(g["t"]):
-            m.setdefault(t, (g["o"][i], g["h"][i], g["l"][i], g["c"][i]))
+STORE = os.path.join(HERE, "bars.json")   # 前の回までに取れた1時間足（data 枝に data.json と並べて置く）
+HOLE_DAYS = 60                            # 欠けの長さを測る範囲（RSI の計算に効く直近）
+
+
+def merge_store(fresh, key):
+    """Yahoo の1時間足は、取る回によって違う足が欠ける（GitHub Actions から取ると数時間〜2日半の穴が開く回がある。
+    同じ回に何度取り直しても同じ穴になる）。前の回までに取れた足を bars.json に残し、今回欠けた時刻をそこから埋める。
+    同じ時刻の足が両方にあれば今回の値を使う。今回の最初の足より古い足は捨てる"""
+    try:
+        old = json.load(io.open(STORE, encoding="utf-8")).get(key) or {}
+    except (OSError, ValueError):
+        old = {}
+    m = {t: (fresh["o"][i], fresh["h"][i], fresh["l"][i], fresh["c"][i]) for i, t in enumerate(fresh["t"])}
+    t0, t1, n = fresh["t"][0], fresh["t"][-1], len(m)
+    for i, t in enumerate(old.get("t", [])):
+        if t0 <= t <= t1 and t not in m:
+            m[t] = (old["o"][i], old["h"][i], old["l"][i], old["c"][i])
     ts = sorted(m)
     out = {"t": ts, "o": [m[t][0] for t in ts], "h": [m[t][1] for t in ts], "l": [m[t][2] for t in ts], "c": [m[t][3] for t in ts]}
-    out["fill"] = len(ts) - len(got[-1]["t"])
-    out["tries"] = len(got)
+    out["fill"] = len(ts) - n
     return out
+
+
+def save_store(h, dxh):
+    r = lambda a: [round(x, 4) for x in a]      # ドル円は小数3桁・ドル指数は2〜3桁で届く
+    body = {k: {"t": x["t"], "o": r(x["o"]), "h": r(x["h"]), "l": r(x["l"]), "c": r(x["c"])} for k, x in (("uj", h), ("dxy", dxh))}
+    io.open(STORE, "w", encoding="utf-8").write(json.dumps(body, separators=(",", ":")))
 
 
 def retry(fn, tries=3):
@@ -86,10 +93,12 @@ def load(use_cache):
     now = int(time.time())
     span = f"period1=1072915200&period2={now}"
     tc = lambda x: {"t": x["t"], "c": x["c"]}
-    h = retry(lambda: yahoo_merged("JPY=X", "60m", "range=730d"))
+    h = merge_store(retry(lambda: yahoo("JPY=X", "60m", "range=730d")), "uj")
     d = retry(lambda: yahoo("JPY=X", "1d", span))
     irx = retry(lambda: yahoo("%5EIRX", "1d", span))
-    dxy = {"h": tc(retry(lambda: yahoo_merged("DX-Y.NYB", "60m", "range=730d"))), "d": tc(retry(lambda: yahoo("DX-Y.NYB", "1d", span)))}
+    dxh = merge_store(retry(lambda: yahoo("DX-Y.NYB", "60m", "range=730d")), "dxy")
+    save_store(h, dxh)
+    dxy = {"h": tc(dxh), "d": tc(retry(lambda: yahoo("DX-Y.NYB", "1d", span)))}
     return h, d, tc(irx), dxy
 
 
@@ -251,17 +260,21 @@ def compute(hr, d, irx, dxy, now):
             "buy": round(diff / 100 / 365 * live * 10000),
             "sell": round(-(diff + logic.SELL_EXTRA) / 100 / 365 * live * 10000)}
 
-    # 1時間足の月ごとの本数と終値の合計（取ってきた値が手元と同じかを見比べるため）。gaps は DMM が開いている時刻の欠け
-    src = {}
-    for t, c in zip(h["t"], h["c"]):
-        m = src.setdefault(dt.datetime.fromtimestamp(t, JST).strftime("%Y-%m"), [0, 0.0])
-        m[0] += 1; m[1] += c
+    # 1時間足の欠け：DMM が開いている時刻で足が無い所。hole は直近 HOLE_DAYS 日で一番長い欠け（時間）。
+    # 月曜朝の開始直後とクリスマス・元日（Yahoo にもともと足が無い）は数えない
     tset = set(h["t"])
-    gaps = sum(1 for x in range(h["t"][0], h["t"][-1], 3600) if x not in tset and logic.dmm_open(x) and logic.dmm_open(x + 3600))
+    gaps, hole, run = 0, 0, 0
+    for x in range(h["t"][0], h["t"][-1], 3600):
+        miss = x not in tset and logic.dmm_open(x) and logic.dmm_open(x + 3600)
+        gaps += miss
+        mon = dt.datetime.fromtimestamp(x, JST)
+        usual = (mon.weekday() == 0 and mon.hour < 10) or (mon.month, mon.day) in ((12, 25), (12, 26), (1, 1), (1, 2))
+        run = run + 1 if miss and x >= h["t"][-1] - HOLE_DAYS * 86400 and not usual else 0
+        hole = max(hole, run)
 
     sa = st[sig["t"]] if sig else None
     return {
-        "src": {"bars": len(h["t"]), "gaps": gaps, "fill": hr.get("fill"), "tries": hr.get("tries"), "gapList": [x for x in range(h["t"][0], h["t"][-1], 3600) if x not in tset and logic.dmm_open(x) and logic.dmm_open(x + 3600)], "month": {k: [v[0], round(v[1], 2)] for k, v in sorted(src.items())}},
+        "src": {"bars": len(h["t"]), "gaps": gaps, "hole": hole, "fill": hr.get("fill")},
         "t": tlast, "price": rp(cur["c"]), "live": {"p": rp(live), "t": hr["t"][-1]},
         "rsi": round(cur["rsi"], 1), "rsiPrev": round(st[prev_t]["rsi"], 1),
         "atr": rp(cur["atr"]), "atrPips": round(cur["atr"] / PIP, 1),
