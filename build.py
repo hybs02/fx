@@ -261,7 +261,7 @@ def compute(hr, d, irx, dxy, now):
 
     sa = st[sig["t"]] if sig else None
     return {
-        "src": {"bars": len(h["t"]), "gaps": gaps, "fill": hr.get("fill"), "tries": hr.get("tries"), "month": {k: [v[0], round(v[1], 2)] for k, v in sorted(src.items())}},
+        "src": {"bars": len(h["t"]), "gaps": gaps, "fill": hr.get("fill"), "tries": hr.get("tries"), "gapList": [x for x in range(h["t"][0], h["t"][-1], 3600) if x not in tset and logic.dmm_open(x) and logic.dmm_open(x + 3600)], "month": {k: [v[0], round(v[1], 2)] for k, v in sorted(src.items())}},
         "t": tlast, "price": rp(cur["c"]), "live": {"p": rp(live), "t": hr["t"][-1]},
         "rsi": round(cur["rsi"], 1), "rsiPrev": round(st[prev_t]["rsi"], 1),
         "atr": rp(cur["atr"]), "atrPips": round(cur["atr"] / PIP, 1),
