@@ -160,7 +160,7 @@
   @media (min-width:900px){
     body{max-width:1040px; padding-left:24px; padding-right:24px;}
     .tabs{max-width:420px;}
-    .cols > div:first-child{position:sticky; top:12px;}
+    .cols > div:first-child{position:sticky; top:12px; max-height:calc(100vh - 24px); overflow-y:auto;}
     .cols{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; align-items:start;}
   }
 </style>
@@ -200,6 +200,8 @@ let view = "home", loading = false, lastFetch = 0;
 
 const fx = v => v == null ? "—" : (+v).toFixed(3);
 const yen = v => (v < 0 ? "-¥" : "¥") + Math.abs(Math.round(v)).toLocaleString();
+// 打ち込んだ数字（全角・カンマ・「100万」も読む）
+const numIn = t => { const s = String(t).normalize("NFKC").replace(/,/g, ""), v = parseFloat(s.replace(/[^\d.]/g, "")) * (/万/.test(s) ? 1e4 : 1); return v < 1e12 ? v : 0; };
 const sgn = v => (v > 0 ? "+" : "") + v;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const W = ["日","月","火","水","木","金","土"];
@@ -277,7 +279,7 @@ async function load(manual = false){
     }
     if(!d) throw lastErr || new Error("ドル円のデータがまだありません");
     const f = await getJson("fundamentals.json?t=" + t).catch(() => null);
-    lastFetch = Date.now();
+    lastFetch = Date.now(); offline = false;
     const wait = 500 - (Date.now() - started); if(wait > 0) await new Promise(r => setTimeout(r, wait));   // 押したことが分かるように
     // 自動の読み込み（5分キャッシュの raw）が、↻ で取った新しい値を古い値で上書きしないように
     if(!(DATA && d.updatedTs < DATA.updatedTs)){
@@ -287,12 +289,13 @@ async function load(manual = false){
       catch(err){ DATA = old; FUND = oldF; throw new Error("表示できませんでした（" + err.message + "）"); }
       store.set("uj_cache", DATA); if(f) store.set("uj_fund", FUND);     // 描けた物だけ保存する
     }
+    updText();
     if(manual) toast(before && d.updatedTs <= before
       ? `いまの表示が最新です（${tj(d.updatedTs)} の計算）<br><span style="font-weight:400">${dmmOpen() ? "自動の計算は約20分おきです" : "DMM が閉まっている間は計算しません（月曜の朝に再開）"}</span>`
       : `新しい計算を取り込みました（${tj(d.updatedTs)}）`);
   }catch(e){
     if(!DATA) app().innerHTML = `<div class="warn">データを読み込めませんでした（${esc(e.message)}）。通信を確認して ↻ を押してください。</div>`;
-    else $("#upd").innerHTML = '<span class="minus">通信できず前回の値</span>';
+    else { offline = true; tick(); }
     if(manual) toast(`読み込めませんでした（${esc(e.message)}）`);
   }finally{ loading = false; $("#refresh").textContent = "↻"; }
 }
@@ -307,8 +310,8 @@ document.addEventListener("focusout", () => { if(pendingPaint) setTimeout(() => 
 // 開いている間は 10 分ごとに最新を取りに行く／しばらく裏にいた後で戻ったら取りに行く
 setInterval(() => { if(document.visibilityState === "visible") load(); }, 10 * 60e3);
 document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible" && Date.now() - lastFetch > 5 * 60e3) load(); });
-// 右上の「何分前」を1分ごとに書き直す
-setInterval(() => { if(DATA) updText(); }, 60e3);
+// 右上の「何分前」と、時刻で変わる判定を1分ごとに見直す
+setInterval(tick, 60e3);
 
 // ================= 判定（画面で決めるのは「経過時間」と「あなたの事情」だけ） =================
 // サイン（RSI・損切り幅・手仕舞いの目安）は build.py が計算済み。ここでは
@@ -381,7 +384,16 @@ function decide(){
 }
 
 // ================= 描画 =================
-function updText(){ $("#upd").textContent = `${tj(DATA.updatedTs, false)} の計算（${hrs(nowS() - DATA.updatedTs)}前）`; }
+let offline = false;       // 最後の読み込みに失敗した
+function updText(){
+  $("#upd").innerHTML = `${offline ? '<span class="minus">通信できず</span> ' : ""}${tj(DATA.updatedTs, false)} の計算（${hrs(nowS() - DATA.updatedTs)}前）`;
+}
+// 時刻がたつと変わる物（判定・手仕舞い・古い時の注意）。開いたままでも、変わったら描き直す
+let shown = "";
+const stateKey = () => { const d = decide(), now = nowS();
+  return JSON.stringify([d.kind, d.ng, d.later, DATA.sig && now > DATA.sig.t + DATA.rule.best * 3600, dmmOpen(), hourJ() >= 5 && hourJ() < 9,
+    positions.map(x => [x.exitT <= now, x.exitT - now < 3600, expired(x)]), staleNote().slice(0, 40)]); };
+function tick(){ if(!DATA) return; updText(); if(view === "home" && stateKey() !== shown) paint(false); }
 function render(){
   if(!DATA) return;
   updText();
@@ -391,7 +403,7 @@ function render(){
   renderHome();
 }
 // 折りたたみ。開け閉めはこの端末に覚える（自動の読み込みで描き直しても、開いた物が閉じないように）
-const opened = store.get("uj_open", {});
+const opened = Object.assign({}, store.get("uj_open", {}));
 const wide = () => matchMedia("(min-width:900px)").matches;
 const isOpen = (k, def) => k in opened ? opened[k] : !!def;
 const fold = (k, title, body, def) => `<details class="card" data-k="${k}" ${isOpen(k, def) ? "open" : ""}><summary>${title}</summary><div class="body">${body}</div></details>`;
@@ -424,7 +436,7 @@ function staleNote(){
 }
 // 相場材料（介入警戒の水準・発表日程）は手で直す。古いままだと介入警戒の判定がずれる
 function fundNote(){
-  if(!FUND) return "";
+  if(!FUND) return `<div class="banner">介入警戒の水準と発表日程を読み込めていません。買いサインが出ても、介入への警戒は確かめられていません。↻ を押してください。</div>`;
   const age = Math.floor((Date.now() - Date.parse(FUND.updated + "T00:00:00+09:00")) / 86400e3);
   const today = isoJ(nowS()), left = eventsBetween(today, isoAdd(today, 60)).length;
   if(age < 45 && left) return "";
@@ -433,6 +445,7 @@ function fundNote(){
 
 // ---------- いま ----------
 function renderHome(){
+  shown = stateKey();
   const d = decide(), hold = holding();
   const go = d.kind === "GO" || d.kind === "LATER";
   const left = staleNote() + holeNote() + fundNote()
@@ -476,17 +489,21 @@ function decisionHero(d){
     <div class="head">${d.dn}サインは見送り</div><div class="lead">入りません。次のサインを待ちます。</div>
     <ul>${d.ng.map(t => { const k = t.split("：")[0]; return `<li>${NG_TEXT[k] ? NG_TEXT[k]() : esc(t)}</li>`; }).join("")}</ul>${whyRows(d)}</div>`;
   // GO・LATER：入る時に要る数字だけを並べる
-  const slPips = S.atrPips * r.slAtr, lp = d.lp, dl = S.t + r.limit * 3600, best = S.t + r.best * 3600;
-  const [exD, exH] = tj(exitTime(d.later || nowS())).split(" ");
+  const slPips = S.atrPips * r.slAtr, lp = d.lp, now = nowS(), best = S.t + r.best * 3600;
+  // 締め切り。その前に DMM が閉まる時（土曜 5:50）は、閉まる時刻
+  const shut = atHourJ(now, 5) + 50 * 60, limit = S.t + r.limit * 3600;
+  let dl = limit; if(!dmmOpen(limit)) dl = shut > now ? shut : shut + 86400;
+  const satAm = d.kind === "LATER" && !dmmOpen(d.later);
+  const [exD, exH] = tj(exitTime(satAm ? now : d.later || now)).split(" "), exHint = exitHint(exitTime(satAm ? now : d.later || now));
   const wa = d.wa.filter(t => !/^(資金|時間|早朝)/.test(t) || (/^早朝/.test(t) && d.kind === "GO"));
   return `<div class="hero ${d.dir === 1 ? "buy" : "sell"}">${priceLine("ドル円")}
-    <div class="head">${d.kind === "LATER" ? `${tj(d.later, false)} に${d.dn}で入る` : `${d.dn}で入る`}</div>
-    <div class="lead">${d.kind === "LATER" ? `早朝は売値と買値の差が広いので待ちます。締め切りは <b>${tj(dl, false)}</b>`
-      : `締め切りは <b>${tj(dl, false)}</b>${nowS() < best ? `（${tj(best, false)} までがおすすめ）` : ""}`}</div>
+    <div class="head">${satAm ? `${d.dn}サイン（まもなく閉場）` : d.kind === "LATER" ? `${tj(d.later, false)} に${d.dn}で入る` : `${d.dn}で入る`}</div>
+    <div class="lead">${satAm ? `土曜は <b>5:50</b> に DMM が閉まります。入れるのはそれまでですが、早朝は売値と買値の差が広く、少し不利です。` : d.kind === "LATER" ? `早朝は売値と買値の差が広いので待ちます。締め切りは <b>${tj(dl, false)}</b>`
+      : `締め切りは <b>${tj(dl, false)}</b>${dl !== limit ? "（DMM が閉まる時刻）" : now < best ? `（${tj(best, false)} までがおすすめ）` : `（おすすめの${r.best}時間は過ぎています）`}`}</div>
     <div class="tiles">
       ${lp.set ? tile("数量", `${lp.lots} Lot`, lp.mini ? `ミニ（${MINI}）` : `${lp.units.toLocaleString()}通貨`) : tile("数量", "資金が未設定", '設定で資金を入れると出ます')}
       ${tile("損切り", '<span class="slv" style="display:inline; font:inherit; color:inherit">—</span>', `入った値の ${(slPips / 100).toFixed(2)}円${d.dir === 1 ? "下" : "上"}`)}
-      ${tile("手仕舞い", exD, `${exH} ごろ`)}
+      ${tile("手仕舞い", exD, `${exH} ごろ${exHint ? `。${exHint}` : ""}`)}
       ${lp.set ? tile("損切りになった時の損", "約" + yen(lp.loss), `資金の${(lp.loss / balance * 100).toFixed(1)}%`) : tile("損切りになった時の損", "約" + yen(lp.perLot), `1 Lot の場合（ミニなら約${yen(lp.perLot / 10)}）`)}
     </div>
     ${lp.set ? "" : `<div class="btns"><button class="btn ghost" data-go="set">資金を入れて数量を出す</button></div>`}
@@ -496,9 +513,9 @@ function decisionHero(d){
 function nextTile(dir){
   const v = dir === 1 ? DATA.trig.buy : DATA.trig.sell, dn = dir === 1 ? "買い" : "売り";
   if(v == null) return tile(dn, "出たあと", "RSI がいったん戻るまで、次のサインは出ません");
-  const b = blockers(dir, v);
+  const b = blockers(dir, v), hit = (livePrice() - v) * dir <= 0;
   return tile(dn, `${fx(v)}<span style="display:inline; margin-left:4px">${dir === 1 ? "以下" : "以上"}</span>`,
-    `いまから ${Math.abs(v - livePrice()).toFixed(2)}円${v < livePrice() ? "下" : "上"}<br>${b.length ? `出ても見送り（${b.join("・")}）` : `出たら入る`}`);
+    `${hit ? "もう届いています（次の計算で判定）" : `いまから ${Math.abs(v - livePrice()).toFixed(2)}円${dir === 1 ? "下" : "上"}`}<br>${b.length ? `出ても見送り（${b.join("・")}）` : `出たら入る`}`);
 }
 // 手仕舞いが早朝に当たる時の注意（5〜9時はスプレッドが広い。土曜は 5:50 に閉まる）
 function exitHint(t){
@@ -512,15 +529,19 @@ function holdHero(x, k){
   const swapYen = sw ? (x.dir === 1 ? sw.buy : sw.sell) * units / 10000 * Math.floor(days) : 0;
   const pnl = (live - x.entry) * x.dir * units;
   const due = x.exitT <= now, soon = !due && x.exitT - now < 3600;
-  const stopHit = x.dir === 1 ? live <= x.stop : live >= x.stop, hint = exitHint(x.exitT);
+  const stopHit = x.dir === 1 ? live <= x.stop : live >= x.stop;
+  // 時刻になっても、DMM が閉まっている時と早朝（9時に開いている日）は待つ
+  const hj = hourJ(), wait = !due ? "" : !dmmOpen() ? "月曜の朝に手仕舞い" : hj >= 5 && hj < 9 && dmmOpen(atHourJ(now, 9)) ? "9:00 に手仕舞い" : "";
+  const why = !dmmOpen() ? "いまは DMM が閉まっています。月曜の朝7時に開き、9時からは売値と買値の差が狭くなります。" : "早朝は売値と買値の差が広いので、9時を待ちます。";
+  const hint = due ? "" : exitHint(x.exitT);
   return `<div class="hero ${due || soon ? "due" : ""}">${priceLine(`${x.dir === 1 ? "買い" : "売り"} ${x.mini ? "ミニ " : ""}${x.lots} Lot を保有中`)}
-    <div class="head">${due ? "手仕舞いの時刻です" : `<small>手仕舞いは</small> ${tj(x.exitT)}`}</div>
-    <div class="lead">${due ? "DMM の「ポジション照会」で左にスワイプ →「クイック決済」。終わったら下の「手仕舞った」を押します。"
+    <div class="head">${due ? wait || "手仕舞いの時刻です" : `<small>手仕舞いは</small> ${tj(x.exitT)}`}</div>
+    <div class="lead">${due ? (wait ? why + "<br>" : "") + "DMM の「ポジション照会」で左にスワイプ →「クイック決済」。終わったら下の「手仕舞った」を押します。"
       : `あと${dayHour(x.exitT - now)}。損切りの注文を DMM に置いてあれば、それまでやることはありません。`}${hint ? `<br>${hint}` : ""}</div>
     ${stopHit ? `<div class="warn" style="margin:12px 0 0">損切りの値に届いている可能性があります。DMM で確かめてください。</div>` : ""}
     <div class="tiles">
       ${tile("損切り", fx(x.stop), "DMM に置く逆指値")}
-      ${tile("損益（目安）", yenP(pnl), sw && Math.floor(days) ? `別にスワップ 約${yenP(swapYen)}` : "", pnl >= 0 ? "plus" : "minus")}
+      ${tile("損益（目安）", yenP(pnl), `${tj(DATA.updatedTs, false)} ごろの値${sw && Math.floor(days) ? `<br>別にスワップ 約${yenP(swapYen)}` : ""}`, pnl >= 0 ? "plus" : "minus")}
     </div>
     <div class="note" style="margin-top:8px">${tj(x.t)} に ${fx(x.entry)} で入りました</div>
     <div class="btns"><button class="btn ${due ? "" : "ghost"}" data-close="${k}">手仕舞った</button>
@@ -531,7 +552,7 @@ function whileHolding(d, x){
   const out = [], al = alertNow(), today = isoJ(nowS()), ev = eventsBetween(today, isoAdd(today, 1));
   if(vetoes(al, x.dir)) out.push("為替介入が入りやすい高さです。急に数円動くことがあるので、損切りの注文を必ず置いてください。");
   if(ev.length) out.push(`発表：${ev.map(evText).map(esc).join("、")}。値が飛びやすい時間です。`);
-  if(d.kind === "NO") out.push(`新しい${d.dn}サインが出ていますが、持つのは1つだけなので入りません。`);
+  if(d.kind === "NO" && !d.ng.some(t => /^(時間|取引時間外)/.test(t))) out.push(`新しい${d.dn}サインが出ていますが、持つのは1つだけなので入りません。`);
   return out.length ? `<div class="banner">${out.join("<br>")}</div>` : "";
 }
 const expiredCard = (x, k) => `<div class="card"><h2>終わった取引が残っています</h2>
@@ -548,11 +569,11 @@ function stepEnter(dir, sym, lots, slPips){
     ${sch(figTrade(dir, sym) + figCap("トレード画面"))}${real("1-trade", dir, "トレード画面")}
     ${seq(`② ${K("即時")} ③ 売買 <span class="val">${dir === 1 ? "買" : "売"}</span> ④ 注文数量 <span class="val">${lots} Lot</span> ⑤ ${K("損切：OFF")} のまま ⑥ ${K("確認画面")} → ${K("注文")}`)}
     ${sch(figNew(dir, sym, lots) + figCap("新規 即時注文"))}${real("2-new", dir, "新規 即時注文（見本は確認画面を出さない設定なので、⑥が［注文］）")}${real("2-new-confirm", dir, "確認の画面 →［注文］", true)}
-    <div class="note">⑤は99.9pipsまでしか入らないので使いません（この損切りは約${slPips.toFixed(0)}pips）。確認画面を出さない設定だと、⑥を押すとすぐ発注されます。</div>`;
+    <div class="note">⑤は99.9pipsまでしか入らないので使いません（この損切りは約${slPips.toFixed(0)}pips）。確認画面を出さない設定だと、⑥を押すとすぐ発注されます。${sym === MINI ? "ミニは売値と買値の差が広めです。" : ""}</div>`;
 }
-function stepStop(dir, sym, lots, sl){
+function stepStop(dir, sym, lots, sl, rate = livePrice()){
   return `${seq(`⑦ ${K("ポジション照会")} ⑧ いま入ったポジションを押す`)}
-    ${sch(figPos(dir, sym, lots, false) + figCap("トレード画面のポジション照会"))}${real("3-positions", dir, "ポジション照会")}
+    ${sch(figPos(dir, sym, lots, false, rate) + figCap("トレード画面のポジション照会"))}${real("3-positions", dir, "ポジション照会")}
     ${seq(`⑨ ${K("指値・逆指値")} ⑩ 執行条件 ${K("逆指値")} ⑪ 注文レート <span class="val slv">${sl}</span> ⑫ 有効期限 ${K("無期限")} ⑬ ${K("確認画面")} → ${K("注文")}`)}
     ${sch(figStop(dir, sym, lots, sl) + figCap("決済 指値・逆指値注文"))}${real("4-stop", dir, "決済 指値・逆指値注文")}${real("4-stop-confirm", dir, "確認の画面 →［注文］", true)}
     <div class="note">利確の注文（指値）は置きません。</div>`;
@@ -576,8 +597,8 @@ function orderCard(d){
 }
 function holdSteps(x){
   const sym = x.mini ? MINI : "USD/JPY", due = x.exitT - nowS() < 3600;
-  return fold(due ? "exitDue" : "exit", "手仕舞いのしかた", stepExit(x.dir, sym, x.lots), due)
-    + fold("stop", `損切り ${fx(x.stop)} の置き方`, stepStop(x.dir, sym, x.lots, fx(x.stop)));
+  return fold(due ? "exitDue" + x.t : "exit", "手仕舞いのしかた", stepExit(x.dir, sym, x.lots), due)
+    + fold("stop", `損切り ${fx(x.stop)} の置き方`, stepStop(x.dir, sym, x.lots, fx(x.stop), x.entry));
 }
 // ---------- DMM FX アプリの画面の図 ----------
 // 公式マニュアル（スマホアプリ DMM FX）の画面の並びを簡略化し、Lot 数と損切りの値を入れて、押す所に番号を付ける
@@ -603,11 +624,11 @@ function figNew(dir, sym, lots){
     <div class="bt"><span>キャンセル</span><span ${mark("", "⑥")}>確認画面</span></div></div>`;
 }
 // swiped=false はポジションを押す所（損切りを置く時）、true は左にスワイプしてクイック決済（手仕舞う時）
-function figPos(dir, sym, lots, swiped){
+function figPos(dir, sym, lots, swiped, rate){
   const side = dir === 1 ? `<span style="color:#ff7a6a">買</span>` : `<span style="color:#5aa0ff">売</span>`;
   const row = swiped
     ? `<div ${mark("li lft", "⑭")}><span>← 左へスワイプ</span><span class="swb"><span>ポジション<br>詳細</span><span>スワップ<br>振替</span><span ${mark("", "⑮")} style="background:#5fae3a">クイック<br>決済</span></span></div>`
-    : `<div ${mark("li", "⑧")}><span>${sym} ${side}</span><span>${lots} Lot</span><span>${fx(livePrice())}</span></div>`;
+    : `<div ${mark("li", "⑧")}><span>${sym} ${side}</span><span>${lots} Lot</span><span class="flv">${fx(rate)}</span></div>`;
   return `<div class="fig"><div class="hd">トレード</div><div class="pr">${sym}</div>
     <div class="tb"><span>ポジション<br>サマリ</span><span ${swiped ? 'class="on"' : mark("on", "⑦")}>ポジション<br>照会</span><span>注文照会</span><span>約定履歴</span></div>
     <div class="li dim"><span>通貨ペア(売買)</span><span>数量(Lot)</span><span>約定レート</span></div>${row}</div>`;
@@ -676,13 +697,15 @@ async function dmmClear(){
 function bindOrder(){
   const box = $("#order"); if(!box) return;
   const r = DATA.rule, dir = +box.dataset.dir, atr = +box.dataset.atr, inp = box.querySelector(".fill");
-  const num = () => parseFloat(String(inp.value).replace(/[^\d.]/g, ""));
-  const show = () => { const f = num(); app().querySelectorAll(".slv").forEach(x => x.textContent = f > 0 ? fx(f - dir * r.slAtr * atr) : "—"); };
+  // いまの値から1割以上離れた値は打ち間違いとみなす
+  const num = () => { const f = numIn(inp.value); return Math.abs(f / livePrice() - 1) < 0.1 ? f : NaN; };
+  const show = () => { const f = num(); app().querySelectorAll(".slv").forEach(x => x.textContent = f > 0 ? fx(f - dir * r.slAtr * atr) : "—");
+    app().querySelectorAll(".flv").forEach(x => x.textContent = f > 0 ? fx(f) : "—"); };
   inp.addEventListener("input", () => { typedFill = inp.value; show(); });
   show();
   box.querySelector(".rec").addEventListener("click", () => {
     const f = num();
-    if(!(f > 0)){ toast("約定したレートを入れてください"); inp.focus(); return; }
+    if(!(f > 0)){ toast(`約定したレートを確かめてください（いまの値は ${fx(livePrice())}）`); inp.focus(); return; }
     const lp = lotPlan(DATA.sig.atrPips * r.slAtr), lots = lp.set && lp.lots >= 1 ? lp.lots : 1;
     const t = Math.round(nowS());
     positions = [{pair:P, dir, entry:f, stop:+(f - dir * r.slAtr * atr).toFixed(3), lots, mini:!!lp.mini,
@@ -802,7 +825,7 @@ const perYear = () => { const L = DATA.stats.long; return L.years.length ? Math.
 
 // ---------- 設定 ----------
 function renderSettings(){
-  const r = DATA.rule, demo = DATA.sig ? DATA.sig.dir : (DATA.rsi < 50 ? 1 : -1), slPips = DATA.atrPips * r.slAtr;
+  const r = DATA.rule, demo = DATA.sig ? DATA.sig.dir : (DATA.rsi < 50 ? 1 : -1), slPips = (DATA.sig || DATA).atrPips * r.slAtr;   // 数量は「いま」と同じ値幅で出す
   app().innerHTML = cols(`
     <div class="card"><h2>資金とリスク</h2>
       <div class="field"><label for="bal">資金（円）</label><input id="bal" inputmode="numeric" placeholder="例 1000000" value="${balance || ""}"></div>
@@ -862,7 +885,7 @@ function renderSettings(){
   const ln = () => { const lp = lotPlan(slPips); $("#lotNote").innerHTML = !lp.set ? "資金を入れると、サインが出た時の数量が決まります。"
     : lp.lots < 1 ? `<span class="minus">この設定では、いちばん少ない数量でも損（約${yen(lp.perLot / 10)}）が上限の${yen(lp.cap)}を超えるので、サインが出ても見送りになります。</span>`
     : `いまの値動きなら <b>${lp.mini ? "ミニ " : ""}${lp.lots} Lot</b>（損切りになった時の損 約${yen(lp.loss)}）`; };
-  $("#bal").addEventListener("input", e => { balance = parseFloat(e.target.value.replace(/[^\d.]/g, "")) || 0; store.set("fx_bal", balance); ln(); });
+  $("#bal").addEventListener("input", e => { balance = numIn(e.target.value) || 0; store.set("fx_bal", balance); ln(); });
   $("#risk").addEventListener("change", e => { riskPct = parseFloat(e.target.value) || 2; store.set("fx_risk", riskPct); ln(); });
   ln();
 }
