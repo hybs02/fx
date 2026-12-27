@@ -289,7 +289,7 @@ async function load(manual = false){
       store.set("uj_cache", DATA); if(f) store.set("uj_fund", FUND);     // 描けた物だけ保存する
     }
     if(manual) toast(before && d.updatedTs <= before
-      ? `いまの表示が最新です（${tj(d.updatedTs)} の計算）<br><span style="font-weight:400">自動の計算は GitHub が混んでいると数時間おきになります</span>`
+      ? `いまの表示が最新です（${tj(d.updatedTs)} の計算）<br><span style="font-weight:400">${dmmOpen() ? "自動の計算は約20分おきです" : "DMM が閉まっている間は計算しません（月曜の朝に再開）"}</span>`
       : `新しい計算を取り込みました（${tj(d.updatedTs)}）`);
   }catch(e){
     if(!DATA) app().innerHTML = `<div class="warn">データを読み込めませんでした（${esc(e.message)}）。通信を確認して ↻ を押してください。</div>`;
@@ -397,11 +397,14 @@ function holeNote(){
   return `<div class="banner">値の取り込みに欠け：直近60日の1時間足に、最長${q.hole}時間の抜けがあります（Yahoo から一部の値が届いていない）。RSI とサインの時刻が少しずれることがあります。次の計算で埋まることが多いので、しばらくして ↻ で更新してください。</div>`;
 }
 function staleNote(){
-  // GitHub の定時実行は混むと数時間おきになる。締め切り（8時間）を過ぎるほど古いと、サインを見逃しているかもしれない
+  // 計算はふだん約20分おき。締め切り（8時間）を過ぎるほど古いと、サインを見逃しているかもしれない
   const age = nowS() - DATA.updatedTs, r = DATA.rule;
   if(!dmmOpen()) return "";
   if(age > r.limit * 3600) return `<div class="warn">⚠ 最後の計算から${hrs(age)}たっています（GitHub の自動実行が止まっているか大きく遅れています）。この間に出たサインは載っていないかもしれません。↻ を押しても変わらなければ、GitHub の Actions で「Run workflow」を押してください。</div>`;
-  if(age > r.best * 3600) return `<div class="banner">最後の計算から${hrs(age)}たっています（GitHub の自動実行は混んでいると数時間おきになります）。判定は ${tj(DATA.updatedTs)} 時点。</div>`;
+  // 計算は動いているのに、値の方が止まっている（祝日や Yahoo の配信停止）。月曜の朝は最初の足がそろうまで出さない
+  const lag = DATA.updatedTs - DATA.t, j = new Date(DATA.updatedTs * 1000 + 9 * 3600e3), monAm = j.getUTCDay() === 1 && j.getUTCHours() < 10;
+  if(age <= r.best * 3600 && lag > r.best * 3600 && !monAm) return `<div class="banner">値が${tj(DATA.t)}から止まっています（祝日か、Yahoo からの配信が止まっています）。計算は動いていますが、判定はその時点の値です。</div>`;
+  if(age > r.best * 3600) return `<div class="banner">最後の計算から${hrs(age)}たっています（ふだんは約20分おき。GitHub の自動実行が遅れています）。判定は ${tj(DATA.updatedTs)} 時点。</div>`;
   return "";
 }
 function gauge(){
@@ -886,7 +889,7 @@ function renderSettings(){
       <div class="note" style="margin-top:6px;">この端末の中だけに保存されます。</div></div>
     <div class="card"><h2>🔔 サインの通知</h2>
       <div class="note">入ってよいサインが出たら、このスマホに通知が届き、ホーム画面のアイコンに数字が付きます。
-        届くのは自動の計算が動いた時なので、PC が動いていればサインから1時間以内、PC が止まっていると数時間遅れることがあります。</div>
+        届くのは自動の計算が動いた時（約20分おき）です。GitHub が混んでいると遅れることがあります。</div>
       <div class="note" id="pushState" style="margin-top:6px;"></div>
       <div style="display:flex; gap:8px;"><button class="btn" id="pushOn">通知をオンにする</button><button class="btn ghost" id="pushTest">試しに出す</button></div>
       <div id="pushOut" hidden>
