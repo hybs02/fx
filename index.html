@@ -189,15 +189,6 @@ let riskPct = +store.get("fx_risk", 2) || 2;
 // 記録した取引（この端末の中だけ）。11ペア版の記録が残っていればドル円の分だけ引き継ぐ
 let positions = store.get("uj_pos", null) || store.get("fx_pos", []).filter(x => x.pair === P && x.t && x.exitT);
 let view = "home", loading = false, lastFetch = 0;
-// 手仕舞った取引の記録（この端末の中だけ）。検証の成績と、実際の自分の成績を比べる用
-let history = store.get("uj_hist", []);
-function addHistory(x, rate){
-  const units = x.units || 10000, ct = Math.round(nowS());
-  const sw = DATA && DATA.swap ? (x.dir === 1 ? DATA.swap.buy : DATA.swap.sell) * units / 10000 * Math.floor(Math.max(0, ct - x.t) / 86400) : 0;
-  history.push({dir:x.dir, entry:x.entry, exit:rate, lots:x.lots, mini:!!x.mini, units, t:x.t, ct,
-    yen:Math.round((rate - x.entry) * x.dir * units), swap:Math.round(sw), pct:+((rate - x.entry) * x.dir / x.entry * 100).toFixed(2)});
-  store.set("uj_hist", history);
-}
 
 const fx = v => v == null ? "—" : (+v).toFixed(3);
 const yen = v => (v < 0 ? "-¥" : "¥") + Math.abs(Math.round(v)).toLocaleString();
@@ -468,13 +459,8 @@ function renderHome(){
   html += refCard() + fundCard();
   app().innerHTML = html;
   app().querySelectorAll("[data-close]").forEach(el => el.addEventListener("click", () => {
-    const k = +el.dataset.close, x = positions[k];
-    const v = prompt("DMMで決済したレートを入れてください（成績タブの「あなたの記録」に残ります）。\n記録に残さずに消すなら、空にしてOK。", fx(livePrice()));
-    if(v === null) return;                                   // キャンセル
-    const rate = parseFloat(String(v).replace(/[^\d.]/g, ""));
-    if(v.trim() && !(rate > 0)){ alert("レートの数字が読めませんでした"); return; }
-    if(rate > 0) addHistory(x, rate);
-    else if(!confirm("記録に残さずに消しますか？")) return;
+    const k = +el.dataset.close;
+    if(!confirm("この取引を一覧から消しますか？（DMMで決済したあとに押してください）")) return;
     positions.splice(k, 1); store.set("uj_pos", positions); render();
   }));
   app().querySelectorAll("[data-ics]").forEach(el => el.addEventListener("click", () => downloadIcs(positions[+el.dataset.ics])));
@@ -817,7 +803,7 @@ function renderStats(){
       <div style="margin-top:8px;">${years}</div>
       <div class="note" style="margin-top:6px;">負けた年 ${Lg.years.filter(y => y.sum < 0).length}/${yrsL}。1年単位の結果で規則を変えないのが大事です。
         毎朝9時に判定する形で測っています（1時間足は約2年分しか無いため）。%は入った値に対する損益。</div></div>
-    ${moneyCard()}${historyCard()}
+    ${moneyCard()}
     <div class="card"><h2>1時間ごとの判定 <small>${ymJ(a.from)}〜・アプリと同じ形</small></h2>
       ${a.n ? `<div class="kv"><span>回数</span><b>${a.n}回</b></div>
       <div class="kv"><span>勝率／1回平均／PF</span><b>${a.wr}% ／ ${sgn(a.exp)}% ／ ${a.pf ?? "—"}</b></div>
@@ -844,22 +830,6 @@ function renderStats(){
         （ドルを持つ得が増え続ける間は戻りにくい。2022年4〜10月の利上げ局面の売り4回（すべて負け）はここで外れる）。日数40〜70本・幅0.15〜0.4%のどれでも成績がほぼ同じ。買いの側（金利差が縮む途中の買い）は外しても良くならなかった<br>
       ・200日線の向きで絞る・高値安値ブレイク（順張り）・値が戻り始めてから入る・値動きの荒さで絞るは、ドル円でも良くならなかった<br>
       ・スワップ（日米の金利差）は1週間では1回あたり ±0.04% ほどで、判定は変わらない</div></details>`;
-  const hc = $("#histClear");
-  if(hc) hc.addEventListener("click", () => { if(confirm("あなたの記録をすべて消しますか？（元に戻せません）")){ history = []; store.set("uj_hist", history); render(); } });
-}
-// 自分で手仕舞った取引（「手仕舞った」で決済レートを入れた物）
-function historyCard(){
-  if(!history.length) return `<div class="card"><h2>あなたの記録</h2><div class="note">まだありません。「いま」タブの取引で「手仕舞った」を押し、DMMで決済したレートを入れるとここに残ります（この端末の中だけ）。</div></div>`;
-  const h = history.slice().reverse(), sum = history.reduce((a, x) => a + x.yen + (x.swap || 0), 0);
-  const wins = history.filter(x => x.yen + (x.swap || 0) > 0).length, avg = history.reduce((a, x) => a + x.pct, 0) / history.length;
-  return `<div class="card"><h2>あなたの記録 <small>${history.length}回</small></h2>
-    <div class="kv"><span>損益の合計（スワップの概算込み）</span><b class="${sum >= 0 ? "plus" : "minus"}">${sum >= 0 ? "+" : ""}${yen(sum)}</b></div>
-    <div class="kv"><span>勝ち／1回の平均</span><b>${wins}/${history.length}回 ／ ${sgn(avg.toFixed(2))}%（検証は ${sgn(DATA.stats.long.exp)}%）</b></div>
-    <table style="margin-top:8px;"><tr><th>入った日</th><th>向き</th><th>入った→出た</th><th>損益</th></tr>
-      ${h.map(x => `<tr><td>${tj(x.t).split(" ")[0]}</td><td>${x.dir === 1 ? "買い" : "売り"}</td><td>${fx(x.entry)}→${fx(x.exit)}</td>
-        <td class="${x.yen >= 0 ? "plus" : "minus"}">${x.yen >= 0 ? "+" : ""}${yen(x.yen)}</td></tr>`).join("")}</table>
-    <div class="note" style="margin-top:6px;">損益は値動きの分（${history.some(x => x.mini) ? "ミニは1Lot＝1,000通貨で計算・" : ""}手数料なし）。回数が少ないうちは検証の数字とずれて当たり前です。</div>
-    <button class="btn red" id="histClear" style="padding:9px; font-size:13px;">記録をすべて消す</button></div>`;
 }
 // 資金全体で見た増え方と最大の落ち込み（1回のリスク＝設定のリスク%）
 function moneyLines(){
