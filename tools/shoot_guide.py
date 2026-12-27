@@ -17,6 +17,8 @@ W, H, DPR = 375, 812, 2
 src = (APP / "index.html").read_text(encoding="utf-8")
 base = json.loads((APP / "data.json").read_text(encoding="utf-8"))
 fund = json.loads((APP / "fundamentals.json").read_text(encoding="utf-8"))
+# 説明用の時刻に合わせた日付にする（そのままだと「古くなっています」の注意が写り込む）
+fund.update(updated="2026-11-01", events=[{"date": "2026-11-20", "time": "22:30", "cur": "USD", "name": "米雇用統計"}])
 
 T = 1793766000           # 2026-11-04(水) 13:20 JST
 SIG_T = T - 4800         # 12:00 JST
@@ -54,16 +56,18 @@ def data_go():
 
 POS = [{"pair": "USDJPY", "dir": 1, "entry": 152.851, "stop": round(152.851 - 4 * ATR, 3), "lots": 1, "mini": False,
         "units": 10000, "t": T - 1200, "exitT": exit_time(T - 1200)}]
+# 手仕舞いの時刻になった取引
+POS_DUE = [dict(POS[0], t=T - 7 * 86400, exitT=T)]
 LS = {"fx_bal": 2000000, "fx_risk": 2}
 
 SHOTS = [
     # 名前, データ, 記録, 表示後に動かす JS, 切り取る高さ（px）
-    ("wait", data_wait(), [], "window.scrollTo(0,0)", 548),
-    ("go", data_go(), [], "window.scrollTo(0,0)", 812),
-    ("step1", data_go(), [], "document.querySelector('#o1 .steps').scrollIntoView()", 812),
-    ("step2", data_go(), [], "document.querySelector('#o1 .steps h4').scrollIntoView()", 812),
-    ("step3", data_go(), [], "document.querySelectorAll('#o1 .steps h4')[1].scrollIntoView()", 560),
-    ("hold", data_go(), POS, "window.scrollTo(0,0)", 655),
+    ("wait", data_wait(), [], "window.scrollTo(0,0)", 570),
+    ("go", data_go(), [], "window.scrollTo(0,0)", 520),
+    ("step1", data_go(), [], "document.querySelectorAll('#order .step')[0].scrollIntoView()", 760),
+    ("step2", data_go(), [], "document.querySelectorAll('#order .step')[2].scrollIntoView()", 812),
+    ("step3", data_wait(), POS_DUE, "window.scrollTo(0,0)", 780),
+    ("hold", data_go(), POS, "window.scrollTo(0,0)", 520),
 ]
 
 PRE = """<script>
