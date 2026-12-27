@@ -1,0 +1,56 @@
+name: next-update
+
+# 計算（update-signals）が終わるたびに呼ばれ、20分待ってから次の計算を起動する。これで約20分おきに回り続ける。
+# 待つのは環境「pace」の待ち時間（Settings → Environments → pace → Wait timer = 20）。待っている間は実行機を使わない。
+# DMM が閉まっている間（土曜7時〜月曜6時）は計算を起動せず、この待ちだけを繰り返す。
+# 何かの理由で途切れても、次に update-signals が動いた時（定時実行・PC からの起動・手動）にまた回り出す。
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+# 待っているのは常に1つ。待ち中に呼ばれた分は1つだけ後ろに並ぶ（GitHub が古い方を消す）
+concurrency:
+  group: next-update
+  cancel-in-progress: false
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      at: ${{ steps.now.outputs.at }}
+    steps:
+      - id: now
+        run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+  kick:
+    needs: start
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: pace
+      deployment: false
+    steps:
+      - name: 次の計算を起動する
+        env:
+          GH_TOKEN: ${{ github.token }}
+          START: ${{ needs.start.outputs.at }}
+        run: |
+          # 待ち時間が設定されていないと休みなく回り続けてしまうので、その時は起動せずに止まる
+          waited=$(( $(date +%s) - START ))
+          if [ "$waited" -lt 300 ]; then
+            echo "::warning::環境 pace の待ち時間が無い（${waited}秒しか待っていない）。Settings → Environments → pace で Wait timer を 20 にする"
+            exit 0
+          fi
+          day=$(TZ=Asia/Tokyo date +%u); hour=$(TZ=Asia/Tokyo date +%-H)
+          next=update.yml
+          if [ "$day" = 7 ] || { [ "$day" = 6 ] && [ "$hour" -ge 7 ]; } || { [ "$day" = 1 ] && [ "$hour" -lt 6 ]; }; then
+            next=next-update.yml
+          fi
+          for i in 1 2 3; do
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${next}/dispatches" -f ref="${GITHUB_REF_NAME}" && exit 0
+            sleep $(( i * 20 ))
+          done
+          exit 1

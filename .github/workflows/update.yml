@@ -1,8 +1,8 @@
 name: update-signals
 
 # 20分ごとに最新のドル円の値でサインを計算して data.json を作る（判定の時刻は固定しない）。
-# GitHub の定時実行は混んでいると遅れたり飛ばされたりする（1時間に3回頼んでも、実際に動くのは数時間おきのことが多い）。
-# 頼む回数を減らすともっと間があくので、1時間に3回のままにしておく。
+# 終わるたびに next-update を呼び、それが20分待って次の回を起動する。
+# 下の定時実行は、その繋がりが途切れた時に回し直すための控え（GitHub の定時実行は1日に2〜3回しか動かないことが多い）。
 # data.json と bars.json（前の回までに取れた1時間足）は main ではなく「data」枝に毎回上書き（force push）する。
 # main に毎時コミットするとリポジトリの履歴が膨らみ続けるため。
 # 画面は https://raw.githubusercontent.com/hybs02/fx/data/data.json を読む。
@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: update-signals
@@ -65,3 +66,15 @@ jobs:
           git add -f data.json bars.json
           git commit -q --allow-empty-message -m ""
           git push -fq origin data-new:data
+
+      # 計算に失敗した回でも、次の回は必ず頼む
+      - name: 20分後の次の計算を頼む
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3; do
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/next-update.yml/dispatches" -f ref="${GITHUB_REF_NAME}" && exit 0
+            sleep $(( i * 10 ))
+          done
+          echo "::warning::次の計算を頼めなかった（定時実行か PC からの起動で回り直す）"
