@@ -46,6 +46,13 @@ def yahoo(sym, interval, extra, host="query1"):
 
 STORE = os.path.join(HERE, "bars.json")   # 前の回までに取れた1時間足（data 枝に data.json と並べて置く）
 HOLE_DAYS = 60                            # 欠けの長さを測る範囲（RSI の計算に効く直近）
+GRID = {"uj": 3600, "dxy": 1800}          # 足の始まりの刻み（秒）。ドル指数は毎時30分始まりの足も届く
+
+
+def finished(t, now, step=3600):
+    """終わった1時間足か。Yahoo は最後に『いまの値』を半端な時刻（例 10:05:11）の足として付けてくる。
+    高値＝安値＝終値の点なので、足として数えると日足が増えて ATR が小さくなり、RSI もずれる"""
+    return t % step == 0 and t + 3600 <= now
 
 
 def merge_store(fresh, key):
@@ -59,7 +66,7 @@ def merge_store(fresh, key):
     m = {t: (fresh["o"][i], fresh["h"][i], fresh["l"][i], fresh["c"][i]) for i, t in enumerate(fresh["t"])}
     t0, t1, n = fresh["t"][0], fresh["t"][-1], len(m)
     for i, t in enumerate(old.get("t", [])):
-        if t0 <= t <= t1 and t not in m:
+        if t0 <= t <= t1 and t not in m and t % GRID[key] == 0:
             m[t] = (old["o"][i], old["h"][i], old["l"][i], old["c"][i])
     ts = sorted(m)
     out = {"t": ts, "o": [m[t][0] for t in ts], "h": [m[t][1] for t in ts], "l": [m[t][2] for t in ts], "c": [m[t][3] for t in ts]}
@@ -67,9 +74,13 @@ def merge_store(fresh, key):
     return out
 
 
-def save_store(h, dxh):
-    r = lambda a: [round(x, 4) for x in a]      # ドル円は小数3桁・ドル指数は2〜3桁で届く
-    body = {k: {"t": x["t"], "o": r(x["o"]), "h": r(x["h"]), "l": r(x["l"]), "c": r(x["c"])} for k, x in (("uj", h), ("dxy", dxh))}
+def save_store(h, dxh, now):
+    """終わった足だけを残す（進行中の足を残すと、次の回でその足が欠けた時に途中の値で埋まる）"""
+    body = {}
+    for key, x in (("uj", h), ("dxy", dxh)):
+        keep = [i for i, t in enumerate(x["t"]) if finished(t, now, GRID[key])]
+        body[key] = {"t": [x["t"][i] for i in keep],
+                     **{k: [round(x[k][i], 4) for i in keep] for k in "ohlc"}}      # ドル円は小数3桁・ドル指数は2〜3桁で届く
     io.open(STORE, "w", encoding="utf-8").write(json.dumps(body, separators=(",", ":")))
 
 
@@ -97,7 +108,7 @@ def load(use_cache):
     d = retry(lambda: yahoo("JPY=X", "1d", span))
     irx = retry(lambda: yahoo("%5EIRX", "1d", span))
     dxh = merge_store(retry(lambda: yahoo("DX-Y.NYB", "60m", "range=730d")), "dxy")
-    save_store(h, dxh)
+    save_store(h, dxh, now)
     dxy = {"h": tc(dxh), "d": tc(retry(lambda: yahoo("DX-Y.NYB", "1d", span)))}
     return h, d, tc(irx), dxy
 
@@ -138,7 +149,7 @@ def rp(x):
 def compute(hr, d, irx, dxy, now):
     nowts = now.timestamp()
     # 終わった1時間足だけで判定する（進行中の足は「いまの値」としてだけ使う）
-    keep = [i for i, t in enumerate(hr["t"]) if t + 3600 <= nowts]
+    keep = [i for i, t in enumerate(hr["t"]) if finished(t, nowts)]
     h = {k: [hr[k][i] for i in keep] for k in ("t", "o", "h", "l", "c")}
     if len(h["t"]) < 24 * 5 * 40:
         raise ValueError(f"1時間足が少なすぎる（{len(h['t'])}本）")
