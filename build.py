@@ -23,6 +23,7 @@ COST = SPREAD * PIP
 ERAS = [("2005〜10年", "2004-01-01", "2011-01-01"), ("2011〜14年", "2011-01-01", "2015-01-01"),
         ("2015〜18年", "2015-01-01", "2019-01-01"), ("2019〜21年", "2019-01-01", "2021-09-01"),
         ("直近5年", "2021-09-01", "2100-01-01")]
+ROLL_YEARS = 2         # 1時間ごとに判定する形（アプリと同じ形）の成績を測る年数
 DELAYS = [0, 3, 6, 8, 12, 24]
 JST = dt.timezone(dt.timedelta(hours=9))
 
@@ -142,6 +143,14 @@ def resample_rsi(h, hours):
     return {"rsi": round(r[-1], 1), "up": s5[-1] > s25[-1]}
 
 
+def years_ago(now, n):
+    """n 年前の同じ日時（2/29 は 2/28 にする）"""
+    try:
+        return now.replace(year=now.year - n)
+    except ValueError:
+        return now.replace(year=now.year - n, day=28)
+
+
 def rp(x):
     return None if x is None else round(x, 3)
 
@@ -194,9 +203,12 @@ def compute(hr, d, irx, dxy, now):
         e["rateOk"] = e["dir"] == 1 or e["rate"]["ok"]
         e["ok"] = e["yenOk"] and e["trendOk"] and e["rateOk"]
     evok = [e for e in ev if e["ok"]]
+    # アプリと同じ形の成績は、いまからさかのぼる ROLL_YEARS 年に入った分だけ（1時間足はそれより前から取れている）
+    since = years_ago(now, ROLL_YEARS).timestamp()
+    evroll = [e for e in evok if e["t"] >= since]
 
     def roll_at(delay):
-        out = logic.rolling_backtest(h, ph, st, evok, cost=COST, delay=delay)
+        out = logic.rolling_backtest(h, ph, st, evroll, cost=COST, delay=delay)
         for x in out:
             x["swap"] = logic.swap_pct(irx, x["te"], x["tx"], x["dir"])
             x["ret"] += x["swap"]
@@ -309,7 +321,7 @@ def compute(hr, d, irx, dxy, now):
                 "dev25": round((C[k] - s25) / s25 * 100, 2) if s25 else None,
                 "h4": resample_rsi(h, 4), "h8": resample_rsi(h, 8)},
         "stats": {
-            "roll": {**(logic.stats(roll) or {"n": 0}), "from": min(x["t"] for x in roll) if roll else h["t"][0],
+            "roll": {**(logic.stats(roll) or {"n": 0}), "from": int(max(since, min(st))),
                      "buy": logic.stats([t for t in roll if t["dir"] == 1]),
                      "sell": logic.stats([t for t in roll if t["dir"] == -1])},
             "delay": delay,
