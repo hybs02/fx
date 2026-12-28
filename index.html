@@ -643,9 +643,9 @@ function figStop(dir, sym, lots, sl){
     <div class="bt"><span>キャンセル</span><span ${mark("", "⑬")}>確認画面</span></div></div>`;
 }
 // ---------- DMM FX アプリの実際の画面（自分の端末だけ） ----------
-// 画像は非公開リポジトリ hybs02/fx-dmm にある（DMM の公式マニュアルから切り出したもの。公開しない）。
+// 画像は非公開リポジトリ hybs02/fx-engine にある（DMM の公式マニュアルから切り出したもの。公開しない）。
 // 設定で読み取り専用の鍵（トークン）を入れた端末でだけ GitHub API から読み、上の図の代わりに出す。読めなければ図のまま
-const DMM_API = "https://api.github.com/repos/hybs02/fx-dmm/contents/dmm/";
+const DMM_API = "https://api.github.com/repos/hybs02/fx-engine/contents/dmm/";
 const DMM_CACHE = "dmm-img-v1";
 const DMM_NAMES = ["1-trade", "2-new", "2-new-confirm", "3-positions", "4-stop", "4-stop-confirm", "5-quick"];
 let dmmTok = store.get("uj_dmm_tok", "") || "";
@@ -674,7 +674,7 @@ async function dmmImg(name){
   try{ const hit = await (await caches.open(DMM_CACHE)).match(key); if(hit) blob = await hit.blob(); }catch(e){}
   if(!blob){
     const r = await fetch(DMM_API + name + ".webp", {cache:"no-store", headers:{Authorization:"Bearer " + dmmTok, Accept:"application/vnd.github.raw+json"}});
-    if(!r.ok) throw new Error(r.status === 401 ? "鍵が違うか、期限が切れています" : r.status === 404 || r.status === 403 ? "この鍵では hybs02/fx-dmm を読めません（作る時の設定を確かめてください）" : "HTTP " + r.status);
+    if(!r.ok) throw new Error(r.status === 401 ? "鍵が違うか、期限が切れています" : r.status === 404 || r.status === 403 ? "この鍵では hybs02/fx-engine を読めません（作る時の設定を確かめてください）" : "HTTP " + r.status);
     blob = new Blob([await r.arrayBuffer()], {type:"image/webp"});
     try{ await (await caches.open(DMM_CACHE)).put(key, new Response(blob, {headers:{"Content-Type":"image/webp"}})); }catch(e){}
   }
@@ -862,7 +862,7 @@ function renderSettings(){
       <div class="btns"><button class="btn" id="tokSave">保存して確かめる</button><button class="btn ghost" id="tokDel">この端末から消す</button></div>
       <h3>鍵の作り方（PC で一度だけ）</h3>
       <div class="note">GitHub の Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token<br>
-        ・Repository access：Only select repositories で <b>hybs02/fx-dmm</b> だけ<br>
+        ・Repository access：Only select repositories で <b>hybs02/fx-engine</b> だけ<br>
         ・Permissions：<b>Contents を Read-only</b>（ほかは触らない）<br>
         できた鍵（github_pat_ で始まる）をここに貼って保存します。この端末の中だけに保存し、GitHub 以外には送りません。</div>`));
   bindPush(); fillDmm();
