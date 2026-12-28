@@ -217,7 +217,6 @@ function jd(iso){ const [y,m,d] = iso.split("-").map(Number); return `${m}/${d}(
 const isoJ = t => new Date(t * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 const isoAdd = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86400e3).toISOString().slice(0, 10);
 function hrs(sec){ const m = Math.max(0, Math.round(sec / 60)); return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? (m % 60) + "分" : ""}` : `${m}分`; }
-function ymJ(t){ const d = new Date(t * 1000 + 9 * 3600e3); return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月`; }
 // DMM FX で取引できる時刻か（日本時間 月曜7:00〜土曜5:50。冬時間は6:50までだが安全側で5:50）。logic.dmm_open と同じ
 function dmmOpen(t = nowS()){
   const d = new Date(t * 1000 + 9 * 3600e3), w = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes();
@@ -801,7 +800,7 @@ function renderStats(){
   const rec = DATA.recent.slice(0, 6).map(t => `<tr><td>${tj(t.t).split(" ")[0]}</td><td>${t.dir === 1 ? "買い" : "売り"}${t.how === "sl" ? "（損切り）" : ""}</td><td class="${col(t.ret)}">${pct(t.ret)}</td></tr>`).join("");
   app().innerHTML = cols(`
     <div class="card"><h2>この規則で取引していたら</h2>
-      <table class="main"><tr><th></th><th>${L.from}年から</th><th>${ymJ(a.from)}から<br>（アプリと同じ形）</th></tr>
+      <table class="main"><tr><th></th><th>${L.from}年から</th><th>直近2年間<br>（アプリと同じ形）</th></tr>
         ${row("回数", `${L.n}回`, `${a.n}回`)}
         ${row("勝率", `${Math.round(L.wr)}%`, a.n ? `${Math.round(a.wr)}%` : "—")}
         ${row("1回の平均", `<span class="${col(L.exp)}">${pct(L.exp)}</span>`, a.n ? `<span class="${col(a.exp)}">${pct(a.exp)}</span>` : "—")}
